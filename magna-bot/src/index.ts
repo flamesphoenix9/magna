@@ -1,6 +1,6 @@
 import "dotenv/config";
 
-import { askText, closePrompts } from "./engine/prompt.js";
+import { askHidden, askNumber, askText, closePrompts } from "./engine/prompt.js";
 import {
   fetchOpenSeaDrop,
   OpenSeaFetcherError,
@@ -8,6 +8,7 @@ import {
   type OpenSeaDropStage,
 } from "./engine/opensea-fetcher.js";
 import { SUPPORTED_CHAINS } from "./types/mint.js";
+import { getWalletAddresses, getWalletEligibility } from "./engine/wallets.js";
 
 function formatTime(value: string | number | undefined): string {
   if (value === undefined) return "Not provided";
@@ -63,6 +64,72 @@ function displayDrop(drop: OpenSeaDropDetails): void {
   }
 }
 
+async function checkEligibility(
+  collectionSlug: string,
+  stages: OpenSeaDropStage[],
+  apiKey: string,
+): Promise<void> {
+  const walletCount = await askNumber(
+    "How many burner wallets do you want to check? ",
+    1,
+    { minimum: 1, maximum: 100 },
+  );
+
+  const wallets = [];
+  for (let index = 1; index <= walletCount; index += 1) {
+    const walletId = await askText(
+      `Wallet ${index} ID (for example burner-${index}): `,
+      `burner-${index}`,
+    );
+    const privateKey = await askHidden(
+      `Wallet ${index} private key (0x + 64 hex characters): `,
+    );
+    wallets.push({ walletId, privateKey });
+  }
+
+  const references = getWalletAddresses(wallets);
+  console.log("\nDerived wallet addresses:");
+  for (const wallet of references) {
+    console.log(`  ${wallet.walletId}: ${wallet.address}`);
+  }
+
+  console.log("\nChecking eligibility for every wallet and stage...");
+  const results = await getWalletEligibility(
+    collectionSlug,
+    wallets,
+    stages,
+    { apiKey },
+  );
+
+  console.log("\nEligibility results");
+  console.log("===================");
+  for (let stageIndex = 0; stageIndex < stages.length; stageIndex += 1) {
+    const stage = stages[stageIndex];
+    if (!stage) continue;
+
+    const stageName =
+      stage.label ?? stage.type ?? `Stage ${stageIndex + 1}`;
+    console.log(`\n${stageName}`);
+    for (const result of results) {
+      if (result.stageId !== (stage.uuid ?? `missing-stage-id-${stageIndex + 1}`)) {
+        continue;
+      }
+
+      if (result.status === "ELIGIBLE") {
+        console.log(
+          `  ${result.walletId}: ELIGIBLE${result.allowedQuantity !== undefined ? ` (${result.allowedQuantity} remaining)` : ""}`,
+        );
+      } else if (result.status === "INELIGIBLE") {
+        console.log(
+          `  ${result.walletId}: INELIGIBLE${result.allowedQuantity !== undefined ? ` (${result.allowedQuantity} remaining)` : ""}`,
+        );
+      } else {
+        console.log(`  ${result.walletId}: UNKNOWN - ${result.errorMessage}`);
+      }
+    }
+  }
+}
+
 async function main(): Promise<void> {
   const apiKey = process.env.OPENSEA_API_KEY;
   if (!apiKey?.trim()) {
@@ -80,6 +147,8 @@ async function main(): Promise<void> {
   }
 
   const drop = await fetchOpenSeaDrop(input, { apiKey });
+  console.log("============")
+  console.log(drop.stages);
   displayDrop(drop);
 
   const confirmation = await askText(
@@ -90,7 +159,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.log("Drop confirmed. Task creation is the next CLI step.");
+  await checkEligibility(drop.collectionSlug, drop.stages, apiKey);
 }
 
 main()
@@ -99,9 +168,10 @@ main()
       error instanceof OpenSeaFetcherError || error instanceof Error
         ? error.message
         : "An unexpected error occurred.";
-    console.error(`\nUnable to look up OpenSea drop: ${message}`);
+    console.error(`\nUnable to look up OpenSea drop: ${message } `);
     process.exitCode = 1;
   })
   .finally(() => {
     closePrompts();
   });
+  

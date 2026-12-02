@@ -17,7 +17,7 @@ const allowedWalletTransitions: Record<
   CANCELLED: [],
 };
 
-export class TaskStore implements ITaskStore{
+export class TaskStore implements ITaskStore {
   private readonly tasks = new Map<string, StoredTask>();
 
   createTask(input: unknown): StoredTask {
@@ -121,6 +121,24 @@ export class TaskStore implements ITaskStore{
     }
     task.resumeStatus = task.execution.status;
     task.execution.status = "PAUSED";
+    return structuredClone(task);
+  }
+
+  requestTaskReview(id: string): StoredTask {
+    const task = this.tasks.get(id);
+    if (!task) {
+      throw new Error(`Task with ID ${id} was not found`);
+    }
+    if (
+      task.execution.status !== "SCHEDULED" &&
+      task.execution.status !== "RUNNING"
+    ) {
+      throw new Error(
+        `Task cannot request review, current status : ${task.execution.status}`,
+      );
+    }
+    task.resumeStatus = task.execution.status;
+    task.execution.status = "AWAITING_REVIEW";
     return structuredClone(task);
   }
 
