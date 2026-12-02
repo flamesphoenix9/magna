@@ -7,6 +7,7 @@ export type TaskExecutionStatus =
   | "SCHEDULED"
   | "RUNNING"
   | "PAUSED"
+  | "AWAITING_REVIEW"
   | "COMPLETED"
   | "CANCELLING"
   | "CANCELLED"
